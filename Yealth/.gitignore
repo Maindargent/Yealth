@@ -1,0 +1,52 @@
+# ==========================================
+# macOS
+# ==========================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# ==========================================
+# Xcode & SwiftUI (iOS)
+# ==========================================
+# Fichiers utilisateur et configuration locale Xcode
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.xcuserdatad/
+
+# Dossiers de compilation et caches
+build/
+DerivedData/
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Playgrounds & SwiftUI Previews
+timeline.xctimeline
+playground.xcworkspace
+
+# ==========================================
+# Swift Package Manager & Vapor (Backend)
+# ==========================================
+.build/
+.swiftpm/
+Packages/
+Package.pins
+Package.resolved
+
+# Variables d'environnement & Secrets (Identifiants MySQL, clé JWT...)
+.env
+.env.*
+!.env.example
+
+# ==========================================
+# Dépendances tierces (si utilisées)
+# ==========================================
+Pods/
+Carthage/Build/
