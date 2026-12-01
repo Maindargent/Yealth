@@ -71,8 +71,13 @@ class MealViewModel {
         isSearching = false
     }
     
+    func saveFoodToCatalog(_ food: FoodItem) {
+        if !savedFoods.contains(where: { $0.foodName.lowercased() == food.foodName.lowercased() }) {
+            savedFoods.append(food)
+        }
+    }
+    
     func addFoodToMeal(_ food: FoodItem, quantity: Double, token: String) async {
-        // 1. Mise à jour immédiate de l'interface
         let newEntry = MealFoodEntry(id: UUID(), food: food, quantity: quantity)
         mealEntries.append(newEntry)
         

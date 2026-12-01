@@ -242,7 +242,7 @@ struct FoodCatalogCard: View {
             }
         }
         .padding(16)
-        .background(Color.white.opacity(0.8))
+        .background(Color.whiteBackground)
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(
             RoundedRectangle(cornerRadius: 18)

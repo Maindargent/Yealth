@@ -18,29 +18,45 @@ struct AddFoodSheetView: View {
     @State private var selectedFood: FoodItem?
     @State private var quantityText = "100"
     
-    private let primaryBlue = Color(red: 0.05, green: 0.05, blue: 0.58)
+    private var filteredSavedFoods: [FoodItem] {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return viewModel.savedFoods
+        }
+        return viewModel.savedFoods.filter {
+            $0.foodName.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
     
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                // Barre de recherche
                 HStack {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     
-                    TextField("Rechercher un aliment (ex: Riz, Poulet...)", text: $searchText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit {
+                    TextField(
+                        viewModel.selectedTab == .myFood
+                            ? "Rechercher sur Open Food Facts (ex: Riz...)"
+                            : "Rechercher dans mes aliments enregistrés...",
+                        text: $searchText
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit {
+                        if viewModel.selectedTab == .myFood {
                             Task {
                                 await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
                             }
                         }
+                    }
                     
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
-                            viewModel.searchResults = []
+                            if viewModel.selectedTab == .myFood {
+                                viewModel.searchResults = []
+                            }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
@@ -52,56 +68,106 @@ struct AddFoodSheetView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal)
                 
-                Toggle("Filtrer : Végétarien uniquement", isOn: $vegetarianOnly)
-                    .font(.subheadline)
-                    .tint(primaryBlue)
-                    .padding(.horizontal)
-                    .onChange(of: vegetarianOnly) { _, _ in
-                        Task {
-                            await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
-                        }
-                    }
-                
-                if viewModel.isSearching {
-                    Spacer()
-                    ProgressView("Recherche sur Open Food Facts...")
-                    Spacer()
-                } else if let error = viewModel.errorMessage {
-                    Spacer()
-                    Text(error)
-                        .foregroundStyle(.red)
+                if viewModel.selectedTab == .myFood {
+                    Toggle("Filtrer : Végétarien uniquement", isOn: $vegetarianOnly)
                         .font(.subheadline)
-                    Spacer()
-                } else {
-                    List(viewModel.searchResults) { food in
-                        Button {
-                            selectedFood = food
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(food.foodName)
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                
-                                Text("\(Int(food.caloriesPer100g)) kcal · P: \(Int(food.proteinsPer100g))g · G: \(Int(food.carbsPer100g))g · L: \(Int(food.fatsPer100g))g (pour 100g)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        .tint(Color.blueDark)
+                        .padding(.horizontal)
+                        .onChange(of: vegetarianOnly) { _, _ in
+                            Task {
+                                await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
                             }
-                            .padding(.vertical, 4)
                         }
+                    
+                    if viewModel.isSearching {
+                        Spacer()
+                        ProgressView("Recherche sur Open Food Facts...")
+                        Spacer()
+                    } else if let error = viewModel.errorMessage {
+                        Spacer()
+                        Text(error)
+                            .foregroundStyle(.red)
+                            .font(.subheadline)
+                            .padding(.horizontal)
+                        Spacer()
+                    } else {
+                        List(viewModel.searchResults) { food in
+                            Button {
+                                viewModel.saveFoodToCatalog(food)
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(food.foodName)
+                                            .font(.headline)
+                                            .foregroundStyle(.primary)
+                                        
+                                        Text("\(Int(food.caloriesPer100g)) kcal · P: \(Int(food.proteinsPer100g))g · G: \(Int(food.carbsPer100g))g · L: \(Int(food.fatsPer100g))g (pour 100g)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    
+                                    Spacer()
+                                    
+                                    Image(systemName: "plus.circle.fill")
+                                        .foregroundStyle(Color.blueMedium)
+                                        .font(.title3)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                        .listStyle(.plain)
                     }
-                    .listStyle(.plain)
+                        } else {
+                    if filteredSavedFoods.isEmpty {
+                        Spacer()
+                        Text("Aucun aliment enregistré trouvé.\nAjoutez d'abord des aliments dans l'onglet \"My food\".")
+                            .multilineTextAlignment(.center)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal)
+                        Spacer()
+                    } else {
+                        List(filteredSavedFoods) { food in
+                            Button {
+                                selectedFood = food
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(food.foodName)
+                                            .font(.headline)
+                                            .foregroundStyle(.primary)
+                                        
+                                        Text("\(Int(food.caloriesPer100g)) kcal · P: \(Int(food.proteinsPer100g))g · G: \(Int(food.carbsPer100g))g · L: \(Int(food.fatsPer100g))g (pour 100g)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    
+                                    Spacer()
+                                    
+                                    Image(systemName: "plus.circle.fill")
+                                        .foregroundStyle(Color.blueMedium)
+                                        .font(.title3)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                        .listStyle(.plain)
+                    }
                 }
             }
-            .navigationTitle("Ajouter un aliment")
+            .navigationTitle(viewModel.selectedTab == .myFood ? "Ajouter un aliment" : "Ajouter au repas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fermer") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Chercher") {
-                        Task {
-                            await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
+                if viewModel.selectedTab == .myFood {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Chercher") {
+                            Task {
+                                await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
+                            }
                         }
                     }
                 }
