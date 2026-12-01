@@ -11,6 +11,8 @@ struct AddFoodSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var viewModel: MealViewModel
     
+    @AppStorage("authToken") private var authToken: String = ""
+    
     @State private var searchText = ""
     @State private var vegetarianOnly = false
     @State private var selectedFood: FoodItem?
@@ -50,7 +52,6 @@ struct AddFoodSheetView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal)
                 
-                // Filtre régime alimentaire
                 Toggle("Filtrer : Végétarien uniquement", isOn: $vegetarianOnly)
                     .font(.subheadline)
                     .tint(primaryBlue)
@@ -118,8 +119,10 @@ struct AddFoodSheetView: View {
                 
                 Button("Ajouter") {
                     if let food = selectedFood, let qty = Double(quantityText), qty > 0 {
-                        viewModel.addFoodToMeal(food, quantity: qty)
-                        dismiss()
+                        Task {
+                            await viewModel.addFoodToMeal(food, quantity: qty, token: authToken)
+                            dismiss()
+                        }
                     }
                 }
             } message: {

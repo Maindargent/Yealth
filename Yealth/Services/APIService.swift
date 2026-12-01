@@ -7,24 +7,19 @@
 
 import Foundation
 
-// Structures de décodage pour l'API Open Food Facts
-private struct OFFSearchResponse: Decodable {
-    let products: [OFFProduct]
+private struct OFFV3SearchResponse: Decodable {
+    let hits: [OFFV3Product]
 }
 
-private struct OFFProduct: Decodable {
-    let code: String?
+private struct OFFV3Product: Decodable {
     let productName: String?
     let productNameFr: String?
     let nutriments: OFFNutriments?
-    let ingredientsAnalysisTags: [String]?
     
     enum CodingKeys: String, CodingKey {
-        case code
         case productName = "product_name"
         case productNameFr = "product_name_fr"
         case nutriments
-        case ingredientsAnalysisTags = "ingredients_analysis_tags"
     }
 }
 
@@ -39,6 +34,20 @@ private struct OFFNutriments: Decodable {
         case proteins100g = "proteins_100g"
         case carbohydrates100g = "carbohydrates_100g"
         case fat100g = "fat_100g"
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        energyKcal100g = Self.decodeDouble(container, .energyKcal100g)
+        proteins100g = Self.decodeDouble(container, .proteins100g)
+        carbohydrates100g = Self.decodeDouble(container, .carbohydrates100g)
+        fat100g = Self.decodeDouble(container, .fat100g)
+    }
+    
+    private static func decodeDouble(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Double? {
+        if let v = try? c.decode(Double.self, forKey: k) { return v }
+        if let s = try? c.decode(String.self, forKey: k) { return Double(s) }
+        return nil
     }
 }
 
@@ -61,38 +70,38 @@ class APIService {
     private let vaporBaseURL = "http://127.0.0.1:8080"
     
     func searchFoodsOpenFoodFacts(query: String, vegetarianOnly: Bool = false) async throws -> [FoodItem] {
-        var components = URLComponents(string: "https://world.openfoodfacts.org/cgi/search.pl")
-        var queryItems = [
-            URLQueryItem(name: "search_terms", value: query),
-            URLQueryItem(name: "search_simple", value: "1"),
-            URLQueryItem(name: "action", value: "process"),
-            URLQueryItem(name: "json", value: "1"),
-            URLQueryItem(name: "page_size", value: "15"),
-            URLQueryItem(name: "fields", value: "code,product_name,product_name_fr,nutriments,ingredients_analysis_tags")
-        ]
-        
+        var components = URLComponents(string: "https://search.openfoodfacts.org/search")
+        var fullQuery = query
         if vegetarianOnly {
-            queryItems.append(URLQueryItem(name: "tagtype_0", value: "ingredients_analysis"))
-            queryItems.append(URLQueryItem(name: "tag_contains_0", value: "contains"))
-            queryItems.append(URLQueryItem(name: "tag_0", value: "en:vegetarian"))
+            fullQuery += " ingredients_analysis_tags:en:vegetarian"
         }
         
-        components?.queryItems = queryItems
+        components?.queryItems = [
+            URLQueryItem(name: "q", value: fullQuery),
+            URLQueryItem(name: "page_size", value: "15"),
+            URLQueryItem(name: "fields", value: "product_name,product_name_fr,nutriments")
+        ]
         
         guard let url = components?.url else { throw APIError.invalidURL }
+        print("🌐 Requête envoyée : \(url.absoluteString)")
         
         var request = URLRequest(url: url)
-        request.setValue("ZakFit-iOS-StudentProject/1.0", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+        request.setValue("Yealth-iOS/1.0 (contact@yealth.app)", forHTTPHeaderField: "User-Agent")
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
+        guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.serverError
         }
         
-        let decoded = try JSONDecoder().decode(OFFSearchResponse.self, from: data)
+        guard (200...299).contains(httpResponse.statusCode) else {
+            throw APIError.serverError
+        }
         
-        return decoded.products.compactMap { product in
+        let decoded = try JSONDecoder().decode(OFFV3SearchResponse.self, from: data)
+        
+        return decoded.hits.compactMap { product in
             let name = (product.productNameFr?.isEmpty == false ? product.productNameFr : product.productName) ?? ""
             guard !name.isEmpty,
                   let nutriments = product.nutriments,

@@ -64,18 +64,27 @@ class MealViewModel {
                 vegetarianOnly: vegetarianOnly
             )
         } catch {
-            errorMessage = error.localizedDescription
+            print("🚨 ERREUR EXACTE : \(String(reflecting: error))")
+            errorMessage = "Détail : \(error.localizedDescription)"
         }
         
         isSearching = false
     }
     
-    func addFoodToMeal(_ food: FoodItem, quantity: Double) {
+    func addFoodToMeal(_ food: FoodItem, quantity: Double, token: String) async {
+        // 1. Mise à jour immédiate de l'interface
         let newEntry = MealFoodEntry(id: UUID(), food: food, quantity: quantity)
         mealEntries.append(newEntry)
         
         if !savedFoods.contains(where: { $0.foodName.lowercased() == food.foodName.lowercased() }) {
             savedFoods.append(food)
+        }
+        
+        do {
+            try await APIService.shared.saveMealEntryToVapor(food: food, quantity: quantity, token: token)
+        } catch {
+            print("Erreur sauvegarde Vapor : \(error)")
+            errorMessage = "Aliment ajouté localement, mais échec de la synchronisation serveur."
         }
     }
 }
