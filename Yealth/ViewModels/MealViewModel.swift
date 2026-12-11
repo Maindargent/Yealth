@@ -61,36 +61,39 @@ class MealViewModel {
         isSearching = false
     }
     
-    func addStockToCatalog(_ food: FoodItem, quantity: Double) {
-        if let index = savedFoods.firstIndex(where: { $0.foodName.lowercased() == food.foodName.lowercased() }) {
-            savedFoods[index].availableQuantity += quantity
-        } else {
-            var newFood = food
-            newFood.availableQuantity = quantity
-            savedFoods.append(newFood)
-        }
-    }
-    
-    func createMeal(mealName: String, entries: [MealFoodEntry], token: String) async {
-        let newMeal = Meal(id: UUID(), mealName: mealName, entries: entries)
-        meals.insert(newMeal, at: 0)
-        
-        for entry in entries {
-            if let index = savedFoods.firstIndex(where: { $0.id == entry.food.id }) {
-                let remaining = max(0, savedFoods[index].availableQuantity - entry.quantity)
-                savedFoods[index].availableQuantity = remaining
-            }
-            
+        func loadInitialData() async {
             do {
-                try await APIService.shared.saveMealEntryToVapor(
-                    food: entry.food,
-                    quantity: entry.quantity,
-                    token: token
-                )
+                async let fetchedFoods = APIService.shared.fetchAvailableFoods()
+                async let fetchedMeals = APIService.shared.fetchMeals()
+                self.savedFoods = try await fetchedFoods
+                self.meals = try await fetchedMeals
             } catch {
-                print("Erreur sauvegarde Vapor : \(error)")
-                errorMessage = "Repas enregistré localement, mais échec de synchronisation serveur."
+                print("Erreur chargement Vapor : \(error)")
+                errorMessage = "Impossible de charger les données depuis le serveur."
             }
         }
-    }
+        
+        func addStockToCatalog(_ food: FoodItem, quantity: Double) async {
+            do {
+                let savedFood = try await APIService.shared.saveFoodToVapor(food, quantity: quantity)
+                if let index = savedFoods.firstIndex(where: { $0.id == savedFood.id }) {
+                    savedFoods[index] = savedFood
+                } else {
+                    savedFoods.append(savedFood)
+                }
+            } catch {
+                print("Erreur ajout stock Vapor : \(error)")
+                errorMessage = "Erreur lors de l'enregistrement de l'aliment en stock."
+            }
+        }
+        
+        func createMeal(mealName: String, entries: [MealFoodEntry]) async {
+            do {
+                try await APIService.shared.createMealOnVapor(mealName: mealName, entries: entries)
+                await loadInitialData()
+            } catch {
+                print("Erreur création repas Vapor : \(error)")
+                errorMessage = "Erreur lors de la création du repas."
+            }
+        }
 }

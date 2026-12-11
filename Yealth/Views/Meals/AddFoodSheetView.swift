@@ -38,103 +38,104 @@ struct AddFoodSheetView: View {
     }
     
     var body: some View {
-        NavigationStack {
-            Group {
-                if viewModel.selectedTab == .myFood {
-                    addStockView
-                } else {
-                    if !hasConfirmedMealName {
-                        mealNameStepView
+            NavigationStack {
+                Group {
+                    if viewModel.selectedTab == .myFood {
+                        addStockView
                     } else {
-                        selectFoodsForMealStepView
-                    }
-                }
-            }
-            .navigationTitle(navigationTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Fermer") { dismiss() }
-                }
-                
-                if viewModel.selectedTab == .myFood {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Chercher") {
-                            Task {
-                                await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
-                            }
+                        if !hasConfirmedMealName {
+                            mealNameStepView
+                        } else {
+                            selectFoodsForMealStepView
                         }
                     }
-                } else if hasConfirmedMealName {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Valider") {
+                }
+                .navigationTitle(navigationTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Fermer") { dismiss() }
+                    }
+                    
+                    if viewModel.selectedTab == .myFood {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Chercher") {
+                                Task {
+                                    await viewModel.searchFood(query: searchText, vegetarianOnly: vegetarianOnly)
+                                }
+                            }
+                        }
+                    } else if hasConfirmedMealName {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Valider") {
+                                Task {
+                                    await viewModel.createMeal(
+                                        mealName: mealName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        entries: draftEntries
+                                    )
+                                    dismiss()
+                                }
+                            }
+                            .disabled(draftEntries.isEmpty)
+                        }
+                    }
+                }
+                .alert("Quantité disponible (en g)", isPresented: Binding(
+                    get: { foodToStock != nil },
+                    set: { if !$0 { foodToStock = nil } }
+                )) {
+                    TextField("Quantité en stock (g)", text: $stockQuantityText)
+                        .keyboardType(.decimalPad)
+                    
+                    Button("Annuler", role: .cancel) { foodToStock = nil }
+                    
+                    Button("Enregistrer") {
+                        if let food = foodToStock, let qty = Double(stockQuantityText), qty > 0 {
                             Task {
-                                await viewModel.createMeal(
-                                    mealName: mealName.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    entries: draftEntries,
-                                    token: authToken
-                                )
+                                await viewModel.addStockToCatalog(food, quantity: qty)
                                 dismiss()
                             }
                         }
-                        .disabled(draftEntries.isEmpty)
+                    }
+                } message: {
+                    if let food = foodToStock {
+                        Text("Combien de grammes de \(food.foodName) avez-vous en stock ?")
                     }
                 }
-            }
-            .alert("Quantité disponible (en g)", isPresented: Binding(
-                get: { foodToStock != nil },
-                set: { if !$0 { foodToStock = nil } }
-            )) {
-                TextField("Quantité en stock (g)", text: $stockQuantityText)
-                    .keyboardType(.decimalPad)
-                
-                Button("Annuler", role: .cancel) { foodToStock = nil }
-                
-                Button("Enregistrer") {
-                    if let food = foodToStock, let qty = Double(stockQuantityText), qty > 0 {
-                        viewModel.addStockToCatalog(food, quantity: qty)
-                        dismiss()
-                    }
-                }
-            } message: {
-                if let food = foodToStock {
-                    Text("Combien de grammes de \(food.foodName) avez-vous en stock ?")
-                }
-            }
-            .alert("Quantité utilisée (en g)", isPresented: Binding(
-                get: { selectedFoodForMeal != nil },
-                set: { if !$0 { selectedFoodForMeal = nil } }
-            )) {
-                TextField("Quantité (g)", text: $mealQuantityText)
-                    .keyboardType(.decimalPad)
-                
-                Button("Annuler", role: .cancel) { selectedFoodForMeal = nil }
-                
-                Button("Ajouter au plat") {
-                    if let food = selectedFoodForMeal,
-                       let qty = Double(mealQuantityText),
-                       qty > 0 {
-                        let maxAllowed = remainingStock(for: food)
-                        let finalQty = min(qty, maxAllowed) // Empêche de dépasser le stock disponible
-                        
-                        if finalQty > 0 {
-                            if let existingIdx = draftEntries.firstIndex(where: { $0.food.id == food.id }) {
-                                let updatedQty = draftEntries[existingIdx].quantity + finalQty
-                                draftEntries[existingIdx] = MealFoodEntry(id: draftEntries[existingIdx].id, food: food, quantity: updatedQty)
-                            } else {
-                                draftEntries.append(MealFoodEntry(id: UUID(), food: food, quantity: finalQty))
+                .alert("Quantité utilisée (en g)", isPresented: Binding(
+                    get: { selectedFoodForMeal != nil },
+                    set: { if !$0 { selectedFoodForMeal = nil } }
+                )) {
+                    TextField("Quantité (g)", text: $mealQuantityText)
+                        .keyboardType(.decimalPad)
+                    
+                    Button("Annuler", role: .cancel) { selectedFoodForMeal = nil }
+                    
+                    Button("Ajouter au plat") {
+                        if let food = selectedFoodForMeal,
+                           let qty = Double(mealQuantityText),
+                           qty > 0 {
+                            let maxAllowed = remainingStock(for: food)
+                            let finalQty = min(qty, maxAllowed)
+                            
+                            if finalQty > 0 {
+                                if let existingIdx = draftEntries.firstIndex(where: { $0.food.id == food.id }) {
+                                    let updatedQty = draftEntries[existingIdx].quantity + finalQty
+                                    draftEntries[existingIdx] = MealFoodEntry(id: draftEntries[existingIdx].id, food: food, quantity: updatedQty)
+                                } else {
+                                    draftEntries.append(MealFoodEntry(id: UUID(), food: food, quantity: finalQty))
+                                }
                             }
+                            selectedFoodForMeal = nil
                         }
-                        selectedFoodForMeal = nil
                     }
-                }
-            } message: {
-                if let food = selectedFoodForMeal {
-                    Text("Stock disponible : \(Int(remainingStock(for: food)))g de \(food.foodName).")
+                } message: {
+                    if let food = selectedFoodForMeal {
+                        Text("Stock disponible : \(Int(remainingStock(for: food)))g de \(food.foodName).")
+                    }
                 }
             }
         }
-    }
     
     private var navigationTitle: String {
         if viewModel.selectedTab == .myFood {
@@ -245,9 +246,7 @@ struct AddFoodSheetView: View {
     private var selectFoodsForMealStepView: some View {
         VStack(spacing: 14) {
             searchBar(placeholder: "Filtrer mes aliments disponibles...")
-            
-            // Résumé des ingrédients déjà ajoutés au plat en cours
-            if !draftEntries.isEmpty {
+                        if !draftEntries.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Ingrédients dans \(mealName) (\(draftEntries.count)) :")
                         .font(.caption.bold())

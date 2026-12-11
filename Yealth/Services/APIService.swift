@@ -7,141 +7,251 @@
 
 import Foundation
 
-private struct OFFV3SearchResponse: Decodable {
-    let hits: [OFFV3Product]
-}
-
-private struct OFFV3Product: Decodable {
-    let productName: String?
-    let productNameFr: String?
-    let nutriments: OFFNutriments?
-    
-    enum CodingKeys: String, CodingKey {
-        case productName = "product_name"
-        case productNameFr = "product_name_fr"
-        case nutriments
-    }
-}
-
-private struct OFFNutriments: Decodable {
-    let energyKcal100g: Double?
-    let proteins100g: Double?
-    let carbohydrates100g: Double?
-    let fat100g: Double?
-    
-    enum CodingKeys: String, CodingKey {
-        case energyKcal100g = "energy-kcal_100g"
-        case proteins100g = "proteins_100g"
-        case carbohydrates100g = "carbohydrates_100g"
-        case fat100g = "fat_100g"
-    }
-    
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        energyKcal100g = Self.decodeDouble(container, .energyKcal100g)
-        proteins100g = Self.decodeDouble(container, .proteins100g)
-        carbohydrates100g = Self.decodeDouble(container, .carbohydrates100g)
-        fat100g = Self.decodeDouble(container, .fat100g)
-    }
-    
-    private static func decodeDouble(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Double? {
-        if let v = try? c.decode(Double.self, forKey: k) { return v }
-        if let s = try? c.decode(String.self, forKey: k) { return Double(s) }
-        return nil
-    }
-}
-
-enum APIError: Error, LocalizedError {
-    case invalidURL
-    case serverError
-    
-    var errorDescription: String? {
-        switch self {
-        case .invalidURL: return "URL de recherche invalide."
-        case .serverError: return "Erreur lors de la communication avec le serveur."
-        }
-    }
-}
-
-@MainActor
-class APIService {
+final class APIService: Sendable {
     static let shared = APIService()
     private init() {}
-    private let vaporBaseURL = "http://127.0.0.1:8080"
     
     func searchFoodsOpenFoodFacts(query: String, vegetarianOnly: Bool = false) async throws -> [FoodItem] {
-        var components = URLComponents(string: "https://search.openfoodfacts.org/search")
-        var fullQuery = query
-        if vegetarianOnly {
-            fullQuery += " ingredients_analysis_tags:en:vegetarian"
-        }
-        
-        components?.queryItems = [
-            URLQueryItem(name: "q", value: fullQuery),
-            URLQueryItem(name: "page_size", value: "15"),
-            URLQueryItem(name: "fields", value: "product_name,product_name_fr,nutriments")
-        ]
-        
-        guard let url = components?.url else { throw APIError.invalidURL }
-        print("🌐 Requête envoyée : \(url.absoluteString)")
-        
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.setValue("Yealth-iOS/1.0 (contact@yealth.app)", forHTTPHeaderField: "User-Agent")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError.serverError
-        }
-        
-        guard (200...299).contains(httpResponse.statusCode) else {
-            throw APIError.serverError
-        }
-        
-        let decoded = try JSONDecoder().decode(OFFV3SearchResponse.self, from: data)
-        
-        return decoded.hits.compactMap { product in
-            let name = (product.productNameFr?.isEmpty == false ? product.productNameFr : product.productName) ?? ""
-            guard !name.isEmpty,
-                  let nutriments = product.nutriments,
-                  let calories = nutriments.energyKcal100g else {
-                return nil
+            let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+            var urlString = "https://world.openfoodfacts.org/cgi/search.pl?search_terms=\(encodedQuery)&search_simple=1&action=process&json=1&page_size=20"
+            if vegetarianOnly {
+                urlString += "&tagtype_0=labels&tag_contains_0=contains&tag_0=vegetarian"
             }
             
-            return FoodItem(
-                id: UUID(),
-                foodName: name,
-                caloriesPer100g: calories,
-                proteinsPer100g: nutriments.proteins100g ?? 0,
-                carbsPer100g: nutriments.carbohydrates100g ?? 0,
-                fatsPer100g: nutriments.fat100g ?? 0
+            guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+            
+            var request = URLRequest(url: url)
+            request.setValue("YealthApp - iOS - Version 1.0", forHTTPHeaderField: "User-Agent")
+            
+            let (data, _) = try await URLSession.shared.data(for: request)
+            
+            struct FlexibleDouble: Codable {
+                let value: Double
+                init(from decoder: Decoder) throws {
+                    let container = try decoder.singleValueContainer()
+                    if let d = try? container.decode(Double.self) {
+                        value = d
+                    } else if let s = try? container.decode(String.self), let d = Double(s) {
+                        value = d
+                    } else {
+                        value = 0
+                    }
+                }
+            }
+            
+            struct OFFResponse: Codable {
+                let products: [OFFProduct]?
+            }
+            struct OFFProduct: Codable {
+                let product_name: String?
+                let product_name_fr: String?
+                let nutriments: OFFNutriments?
+            }
+            struct OFFNutriments: Codable {
+                let energy_kcal_100g: FlexibleDouble?
+                let proteins_100g: FlexibleDouble?
+                let carbohydrates_100g: FlexibleDouble?
+                let fat_100g: FlexibleDouble?
+                
+                enum CodingKeys: String, CodingKey {
+                    case energy_kcal_100g = "energy-kcal_100g"
+                    case proteins_100g = "proteins_100g"
+                    case carbohydrates_100g = "carbohydrates_100g"
+                    case fat_100g = "fat_100g"
+                }
+            }
+            
+            let decoded = try JSONDecoder().decode(OFFResponse.self, from: data)
+            return (decoded.products ?? []).compactMap { product in
+                let rawName = (product.product_name_fr?.isEmpty == false ? product.product_name_fr : product.product_name) ?? ""
+                let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, let nutriments = product.nutriments else { return nil }
+                
+                return FoodItem(
+                    foodName: name,
+                    caloriesPer100g: nutriments.energy_kcal_100g?.value ?? 0,
+                    proteinsPer100g: nutriments.proteins_100g?.value ?? 0,
+                    carbsPer100g: nutriments.carbohydrates_100g?.value ?? 0,
+                    fatsPer100g: nutriments.fat_100g?.value ?? 0
+                )
+            }
+        }
+}
+
+struct VaporFoodResponse: Codable {
+    let id: UUID
+    let foodName: String
+    let caloriesPer100g: Double
+    let proteinsPer100g: Double
+    let carbsPer100g: Double
+    let fatsPer100g: Double
+    let availableQuantity: Double
+}
+
+struct VaporCreateFoodRequest: Codable {
+    let foodName: String
+    let caloriesPer100g: Double
+    let proteinsPer100g: Double
+    let carbsPer100g: Double
+    let fatsPer100g: Double
+    let availableQuantity: Double
+    let offBarcode: String?
+}
+
+struct VaporMealFoodEntryResponse: Codable {
+    let id: UUID
+    let quantity: Double
+    let food: VaporFoodResponse
+}
+
+struct VaporMealResponse: Codable {
+    let id: UUID
+    let mealName: String
+    let mealType: String
+    let mealDate: Date?
+    let entries: [VaporMealFoodEntryResponse]?
+}
+
+struct VaporCreateMealIngredient: Codable {
+    let foodId: UUID
+    let quantity: Double
+}
+
+struct VaporCreateMealRequest: Codable {
+    let mealName: String
+    let mealType: String
+    let ingredients: [VaporCreateMealIngredient]
+}
+
+extension APIService {
+    private var vaporBaseURL: String { "http://127.0.0.1:8080" }
+    
+    private func authHeader(email: String = "test@yealth.app", password: String = "password123") -> String {
+        let credentials = "\(email):\(password)"
+        let base64 = Data(credentials.utf8).base64EncodedString()
+        return "Basic \(base64)"
+    }
+    
+    private var isoDecoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+    
+    func fetchAvailableFoods() async throws -> [FoodItem] {
+        guard let url = URL(string: "\(vaporBaseURL)/foods") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(authHeader(), forHTTPHeaderField: "Authorization")
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        
+        let items = try isoDecoder.decode([VaporFoodResponse].self, from: data)
+        return items.map {
+            FoodItem(
+                id: $0.id,
+                foodName: $0.foodName,
+                caloriesPer100g: $0.caloriesPer100g,
+                proteinsPer100g: $0.proteinsPer100g,
+                carbsPer100g: $0.carbsPer100g,
+                fatsPer100g: $0.fatsPer100g,
+                availableQuantity: $0.availableQuantity
             )
         }
     }
     
-    func saveMealEntryToVapor(food: FoodItem, quantity: Double, token: String) async throws {
-        guard let url = URL(string: "\(vaporBaseURL)/meals") else { throw APIError.invalidURL }
-        
+    func saveFoodToVapor(_ food: FoodItem, quantity: Double) async throws -> FoodItem {
+        guard let url = URL(string: "\(vaporBaseURL)/foods") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(authHeader(), forHTTPHeaderField: "Authorization")
         
-        let payload: [String: Any] = [
-            "food_name": food.foodName,
-            "calories_per_100g": food.caloriesPer100g,
-            "proteins_per_100g": food.proteinsPer100g,
-            "carbs_per_100g": food.carbsPer100g,
-            "fats_per_100g": food.fatsPer100g,
-            "quantity": quantity
-        ]
+        let payload = VaporCreateFoodRequest(
+            foodName: food.foodName,
+            caloriesPer100g: food.caloriesPer100g,
+            proteinsPer100g: food.proteinsPer100g,
+            carbsPer100g: food.carbsPer100g,
+            fatsPer100g: food.fatsPer100g,
+            availableQuantity: quantity,
+            offBarcode: nil
+        )
+        request.httpBody = try JSONEncoder().encode(payload)
         
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        
+        let saved = try isoDecoder.decode(VaporFoodResponse.self, from: data)
+        return FoodItem(
+            id: saved.id,
+            foodName: saved.foodName,
+            caloriesPer100g: saved.caloriesPer100g,
+            proteinsPer100g: saved.proteinsPer100g,
+            carbsPer100g: saved.carbsPer100g,
+            fatsPer100g: saved.fatsPer100g,
+            availableQuantity: saved.availableQuantity
+        )
+    }
+    
+    func fetchMeals() async throws -> [Meal] {
+        guard let url = URL(string: "\(vaporBaseURL)/meals") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(authHeader(), forHTTPHeaderField: "Authorization")
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        
+        let vaporMeals = try isoDecoder.decode([VaporMealResponse].self, from: data)
+        return vaporMeals.map { vMeal in
+            let entries = (vMeal.entries ?? []).map { entry in
+                let foodItem = FoodItem(
+                    id: entry.food.id,
+                    foodName: entry.food.foodName,
+                    caloriesPer100g: entry.food.caloriesPer100g,
+                    proteinsPer100g: entry.food.proteinsPer100g,
+                    carbsPer100g: entry.food.carbsPer100g,
+                    fatsPer100g: entry.food.fatsPer100g,
+                    availableQuantity: entry.food.availableQuantity
+                )
+                return MealFoodEntry(id: entry.id, food: foodItem, quantity: entry.quantity)
+            }
+            return Meal(
+                id: vMeal.id,
+                mealName: vMeal.mealName,
+                date: vMeal.mealDate ?? Date(),
+                entries: entries
+            )
+        }
+    }
+    
+    func createMealOnVapor(mealName: String, mealType: String = "Lunch", entries: [MealFoodEntry]) async throws {
+        guard let url = URL(string: "\(vaporBaseURL)/meals") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(authHeader(), forHTTPHeaderField: "Authorization")
+        
+        let ingredients = entries.map {
+            VaporCreateMealIngredient(foodId: $0.food.id, quantity: $0.quantity)
+        }
+        let payload = VaporCreateMealRequest(
+            mealName: mealName,
+            mealType: mealType,
+            ingredients: ingredients
+        )
+        request.httpBody = try JSONEncoder().encode(payload)
         
         let (_, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            throw APIError.serverError
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
         }
     }
 }
