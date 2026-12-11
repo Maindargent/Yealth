@@ -12,18 +12,34 @@ final class APIService: Sendable {
     private init() {}
     
     func searchFoodsOpenFoodFacts(query: String, vegetarianOnly: Bool = false) async throws -> [FoodItem] {
-            let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-            var urlString = "https://world.openfoodfacts.org/cgi/search.pl?search_terms=\(encodedQuery)&search_simple=1&action=process&json=1&page_size=20"
+            var components = URLComponents(string: "https://world.openfoodfacts.org/cgi/search.pl")!
+            var queryItems = [
+                URLQueryItem(name: "search_terms", value: query),
+                URLQueryItem(name: "search_simple", value: "1"),
+                URLQueryItem(name: "action", value: "process"),
+                URLQueryItem(name: "json", value: "1"),
+                URLQueryItem(name: "page_size", value: "20")
+            ]
             if vegetarianOnly {
-                urlString += "&tagtype_0=labels&tag_contains_0=contains&tag_0=vegetarian"
+                queryItems.append(URLQueryItem(name: "tagtype_0", value: "labels"))
+                queryItems.append(URLQueryItem(name: "tag_contains_0", value: "contains"))
+                queryItems.append(URLQueryItem(name: "tag_0", value: "vegetarian"))
             }
+            components.queryItems = queryItems
             
-            guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+            guard let url = components.url else { throw URLError(.badURL) }
             
             var request = URLRequest(url: url)
-            request.setValue("YealthApp - iOS - Version 1.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("YealthApp/1.0 (contact@yealth.app)", forHTTPHeaderField: "User-Agent")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
             
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NSError(domain: "OpenFoodFacts", code: http.statusCode, userInfo: [
+                    NSLocalizedDescriptionKey: "Serveur Open Food Facts indisponible (HTTP \(http.statusCode))."
+                ])
+            }
             
             struct FlexibleDouble: Codable {
                 let value: Double
