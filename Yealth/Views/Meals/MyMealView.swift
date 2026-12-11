@@ -11,11 +11,9 @@ struct MyMealView: View {
     @State private var viewModel = MealViewModel()
     @State private var showAddSheet = false
     
-    private let backgroundCream = Color(red: 0.97, green: 0.98, blue: 0.95)
-    
     var body: some View {
         ZStack(alignment: .top) {
-            backgroundCream.ignoresSafeArea()
+            Color.whiteBackground.ignoresSafeArea()
             
             VStack(spacing: 0) {
                 headerView
@@ -28,20 +26,20 @@ struct MyMealView: View {
                             mealOverviewCard
                             
                             VStack(alignment: .leading, spacing: 14) {
-                                Text("Food log")
+                                Text("Meals log")
                                     .font(.headline)
                                     .foregroundStyle(.primary)
                                 
-                                ForEach(viewModel.mealEntries) { entry in
-                                    FoodLogCard(entry: entry)
+                                ForEach(viewModel.meals) { meal in
+                                    MealCardView(meal: meal)
                                 }
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 14) {
-                                Text("Saved foods")
+                                Text("Available foods")
                                     .font(.headline)
                                 
-                                ForEach(viewModel.savedFoods) { food in
+                                ForEach(viewModel.availableFoods) { food in
                                     FoodCatalogCard(food: food)
                                 }
                             }
@@ -135,7 +133,7 @@ struct MyMealView: View {
                 .foregroundStyle(Color.blueDark)
             
             HStack(alignment: .firstTextBaseline) {
-                Text("\(viewModel.totalMealCalories)")
+                Text("\(viewModel.totalAllMealsCalories)")
                     .font(.system(size: 36, weight: .bold))
                     .foregroundStyle(Color.blueDark)
                 
@@ -145,7 +143,7 @@ struct MyMealView: View {
                 
                 Spacer()
                 
-                Text("\(viewModel.mealEntries.count) foods · \(viewModel.totalMealWeight)g")
+                Text("\(viewModel.meals.count) meals · \(viewModel.totalAllMealsWeight)g")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(Color.blueDark)
             }
@@ -156,44 +154,37 @@ struct MyMealView: View {
     }
 }
 
-struct FoodLogCard: View {
-    let entry: MealFoodEntry
+struct MealCardView: View {
+    let meal: Meal
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(entry.food.foodName)
+                Text(meal.mealName)
                     .font(.headline)
                     .foregroundStyle(.primary)
                 
                 Spacer()
                 
-                Text("quantity : \(Int(entry.quantity))g")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Color.blueMedium)
+                Text("\(meal.totalCalories) kcal · \(meal.totalWeight)g")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(Color.blueDark)
             }
             
             Divider()
                 .overlay(Color.blueLight.opacity(0.6))
             
-            HStack {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("glucide : \(entry.totalCarbs)")
-                        .font(.subheadline)
-                    Text("calorie : \(entry.totalCalories)")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Color.blueDark)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(meal.entries) { entry in
+                    HStack {
+                        Text("• \(entry.food.foodName)")
+                            .font(.subheadline)
+                        Spacer()
+                        Text("\(Int(entry.quantity))g (\(entry.totalCalories) kcal)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                
-                Spacer()
-                
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("lipide : \(entry.totalFats)")
-                        .font(.subheadline)
-                    Text("protein : \(entry.totalProteins)")
-                        .font(.subheadline)
-                }
-                .padding(.trailing, 24)
             }
         }
         .padding(16)
@@ -215,8 +206,8 @@ struct FoodCatalogCard: View {
                 Text(food.foodName)
                     .font(.headline)
                 Spacer()
-                Text("100g")
-                    .font(.footnote.weight(.medium))
+                Text("Dispo : \(Int(food.availableQuantity))g")
+                    .font(.footnote.weight(.bold))
                     .foregroundStyle(Color.blueMedium)
             }
             

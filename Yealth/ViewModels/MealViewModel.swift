@@ -17,35 +17,26 @@ enum MealTabSelection: String, CaseIterable {
 @Observable
 class MealViewModel {
     var selectedTab: MealTabSelection = .myMeal
-    var mealEntries: [MealFoodEntry] = []
-    var savedFoods: [FoodItem] = []    
+    var meals: [Meal] = []
+    var savedFoods: [FoodItem] = []
     var searchResults: [FoodItem] = []
     var isSearching = false
     var errorMessage: String?
     
-    init() {
-        loadMockData()
+    var availableFoods: [FoodItem] {
+        savedFoods.filter { $0.availableQuantity > 0 }
     }
     
-    var totalMealCalories: Int {
-        mealEntries.reduce(0) { $0 + $1.totalCalories }
+    var totalAllMealsCalories: Int {
+        meals.reduce(0) { $0 + $1.totalCalories }
     }
     
-    var totalMealWeight: Int {
-        Int(mealEntries.reduce(0) { $0 + $1.quantity })
+    var totalAllMealsWeight: Int {
+        meals.reduce(0) { $0 + $1.totalWeight }
     }
     
-    func loadMockData() {
-        let rice = FoodItem(id: UUID(), foodName: "Rice", caloriesPer100g: 60, proteinsPer100g: 6, carbsPer100g: 5, fatsPer100g: 4.5)
-        let chicken = FoodItem(id: UUID(), foodName: "Chicken", caloriesPer100g: 60, proteinsPer100g: 6, carbsPer100g: 5, fatsPer100g: 4.5)
-        let broccoli = FoodItem(id: UUID(), foodName: "broccoli", caloriesPer100g: 60, proteinsPer100g: 6, carbsPer100g: 5, fatsPer100g: 4.5)
-        
-        self.savedFoods = [rice, chicken, broccoli]
-        self.mealEntries = [
-            MealFoodEntry(id: UUID(), food: rice, quantity: 200),
-            MealFoodEntry(id: UUID(), food: chicken, quantity: 200),
-            MealFoodEntry(id: UUID(), food: broccoli, quantity: 200)
-        ]
+    var totalFoodItemsCount: Int {
+        meals.reduce(0) { $0 + $1.entries.count }
     }
     
     func searchFood(query: String, vegetarianOnly: Bool = false) async {
@@ -64,32 +55,42 @@ class MealViewModel {
                 vegetarianOnly: vegetarianOnly
             )
         } catch {
-            print("🚨 ERREUR EXACTE : \(String(reflecting: error))")
+            print("ERREUR EXACTE : \(String(reflecting: error))")
             errorMessage = "Détail : \(error.localizedDescription)"
         }
-        
         isSearching = false
     }
     
-    func saveFoodToCatalog(_ food: FoodItem) {
-        if !savedFoods.contains(where: { $0.foodName.lowercased() == food.foodName.lowercased() }) {
-            savedFoods.append(food)
+    func addStockToCatalog(_ food: FoodItem, quantity: Double) {
+        if let index = savedFoods.firstIndex(where: { $0.foodName.lowercased() == food.foodName.lowercased() }) {
+            savedFoods[index].availableQuantity += quantity
+        } else {
+            var newFood = food
+            newFood.availableQuantity = quantity
+            savedFoods.append(newFood)
         }
     }
     
-    func addFoodToMeal(_ food: FoodItem, quantity: Double, token: String) async {
-        let newEntry = MealFoodEntry(id: UUID(), food: food, quantity: quantity)
-        mealEntries.append(newEntry)
+    func createMeal(mealName: String, entries: [MealFoodEntry], token: String) async {
+        let newMeal = Meal(id: UUID(), mealName: mealName, entries: entries)
+        meals.insert(newMeal, at: 0)
         
-        if !savedFoods.contains(where: { $0.foodName.lowercased() == food.foodName.lowercased() }) {
-            savedFoods.append(food)
-        }
-        
-        do {
-            try await APIService.shared.saveMealEntryToVapor(food: food, quantity: quantity, token: token)
-        } catch {
-            print("Erreur sauvegarde Vapor : \(error)")
-            errorMessage = "Aliment ajouté localement, mais échec de la synchronisation serveur."
+        for entry in entries {
+            if let index = savedFoods.firstIndex(where: { $0.id == entry.food.id }) {
+                let remaining = max(0, savedFoods[index].availableQuantity - entry.quantity)
+                savedFoods[index].availableQuantity = remaining
+            }
+            
+            do {
+                try await APIService.shared.saveMealEntryToVapor(
+                    food: entry.food,
+                    quantity: entry.quantity,
+                    token: token
+                )
+            } catch {
+                print("Erreur sauvegarde Vapor : \(error)")
+                errorMessage = "Repas enregistré localement, mais échec de synchronisation serveur."
+            }
         }
     }
 }
